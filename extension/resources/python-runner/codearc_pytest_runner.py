@@ -9,6 +9,8 @@ from typing import Any, TextIO
 
 import pytest
 
+import codearc_local_fixtures
+
 
 class CodeArcReporter:
     def __init__(self, report_file: TextIO, workspace: Path) -> None:
@@ -92,7 +94,7 @@ class CodeArcReporter:
         traceback = getattr(failed_report, "longreprtext", "") or str(longrepr or "")
         crash = getattr(longrepr, "reprcrash", None)
         message = self._failure_message(crash, traceback)
-        source = self._source_from_crash(crash)
+        source = self._source_from_crash(crash) or self._source_from_text(traceback)
         result.update(
             {
                 "failureKind": self._failure_kind(message, source),
@@ -143,6 +145,8 @@ class CodeArcReporter:
         return None
 
     def _learner_source(self, candidate: str, line: int) -> dict[str, Any] | None:
+        if candidate.startswith("<") and candidate.endswith(">"):
+            return None
         path = Path(candidate)
         absolute = path.resolve() if path.is_absolute() else (self._workspace / path).resolve()
         try:
@@ -244,7 +248,7 @@ def main() -> int:
                     f"--rootdir={workspace}",
                     str(tests),
                 ],
-                plugins=[reporter],
+                plugins=[reporter, codearc_local_fixtures],
             )
         )
 
