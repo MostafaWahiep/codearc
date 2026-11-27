@@ -32,11 +32,18 @@ Run all backend tests:
 PYTHONPATH=backend backend/.venv/bin/python -m unittest discover -s backend/tests
 ```
 
-Validate every challenge manifest against the shared JSON Schema and check its referenced files:
+Validate every challenge manifest against the shared JSON Schema and check its public assets:
 
 ```sh
 npm run validate:challenges
 ```
+
+Each level's `testsPath` points to public tests. An optional `privateTestsPath`
+points to a backend-only directory relative to the same challenge release,
+such as `level-1/private-tests`. Provision these Git-ignored directories before
+starting the backend, and restart it after changing the release layout. The
+backend checks for overlaps when it loads each release and checks for the
+directory when it loads the suite for grading.
 
 Python linting and static type checking are not configured yet. Add the chosen tools to the backend dependencies before adding commands for them here.
 

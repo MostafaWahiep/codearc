@@ -36,7 +36,8 @@
         }
       ],
       "designFeedbackPath": "level-1/design-feedback.md",
-      "testsPath": "level-1/tests"
+      "testsPath": "level-1/tests",
+      "privateTestsPath": "level-1/private-tests"
     },
     {
       "id": "prefix-search",

@@ -127,25 +127,14 @@ class FileChallengeRepository(ChallengeRepository):
         level_id: str,
     ) -> tuple[PublicTestFile, ...]:
         manifest = self.get_manifest(challenge_id, version)
-        level_definition = self._get_level_definition(manifest, level_id)
+        level = self._get_level_definition(manifest, level_id)
         challenge_path = self._challenges_root.joinpath(
             manifest.id,
             f"v{manifest.version}",
         ).resolve()
-        tests_path = (challenge_path / level_definition.tests_path).resolve()
-
-        try:
-            tests_path.relative_to(challenge_path)
-        except ValueError as error:
-            raise InvalidChallengePackage(
-                f"Tests path '{level_definition.tests_path}' points outside "
-                f"challenge package '{challenge_path}'"
-            ) from error
-
-        if not tests_path.is_dir():
-            raise InvalidChallengePackage(
-                f"Challenge tests directory does not exist: {tests_path}"
-            )
+        tests_path = self._resolve_test_directory(
+            challenge_path, level.tests_path, "Public tests"
+        )
 
         files = tuple(
             PublicTestFile(
@@ -168,6 +157,36 @@ class FileChallengeRepository(ChallengeRepository):
                 f"Challenge tests directory is empty: {tests_path}"
             )
         return files
+
+    def get_private_tests_path(
+        self,
+        challenge_id: str,
+        version: str,
+        level_id: str,
+    ) -> Path | None:
+        manifest = self.get_manifest(challenge_id, version)
+        level = self._get_level_definition(manifest, level_id)
+        if level.private_tests_path is None:
+            return None
+
+        challenge_path = self._challenges_root.joinpath(
+            manifest.id,
+            f"v{manifest.version}",
+        ).resolve()
+        return self._resolve_test_directory(
+            challenge_path, level.private_tests_path, "Private tests"
+        )
+
+    def _resolve_test_directory(
+        self, challenge_path: Path, relative_path: str, label: str
+    ) -> Path:
+        directory = (challenge_path / relative_path).resolve()
+        self._require_path_within(challenge_path, directory, label)
+        if not directory.is_dir():
+            raise InvalidChallengePackage(
+                f"{label} directory does not exist: {directory}"
+            )
+        return directory
 
     def load_starter_files(
         self,
@@ -284,7 +303,36 @@ class FileChallengeRepository(ChallengeRepository):
                 f"'{version_directory.name}'"
             )
 
+        self._validate_test_visibility(manifest, version_directory.resolve())
         return manifest
+
+    def _validate_test_visibility(
+        self, manifest: ChallengeManifest, challenge_path: Path
+    ) -> None:
+        private_tests = tuple(
+            level.private_tests_path
+            for level in manifest.levels
+            if level.private_tests_path is not None
+        )
+        if not private_tests:
+            return
+
+        public_paths = [(challenge_path / manifest.starter_path).resolve()]
+        public_paths.extend(
+            (challenge_path / level.tests_path).resolve() for level in manifest.levels
+        )
+        for relative_path in private_tests:
+            private_path = (challenge_path / relative_path).resolve()
+            self._require_path_within(challenge_path, private_path, "Private tests")
+            for public_path in public_paths:
+                if (
+                    private_path.is_relative_to(public_path)
+                    or public_path.is_relative_to(private_path)
+                ):
+                    raise InvalidChallengePackage(
+                        f"Private tests directory '{private_path}' overlaps "
+                        f"a learner-visible directory '{public_path}'"
+                    )
 
     def _get_level_definition(
         self,

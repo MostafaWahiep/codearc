@@ -18,6 +18,7 @@ class ChallengeLevelDefinition:
     sections: tuple[LevelSectionDefinition, ...]
     design_feedback_path: str
     tests_path: str
+    private_tests_path: str | None = None
 
 
 @dataclass(frozen=True)

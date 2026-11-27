@@ -85,6 +85,9 @@
         },
         "testsPath": {
           "$ref": "#/definitions/relativePath"
+        },
+        "privateTestsPath": {
+          "$ref": "#/definitions/relativePath"
         }
       }
     },

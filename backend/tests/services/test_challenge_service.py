@@ -122,6 +122,7 @@ class ChallengeServiceTests(unittest.TestCase):
                 sections=(),
                 design_feedback_path=f"level-{index}/design-feedback.md",
                 tests_path=f"level-{index}/tests",
+                private_tests_path=f"level-{index}/private-tests",
             )
             for index in range(1, level_count + 1)
         )

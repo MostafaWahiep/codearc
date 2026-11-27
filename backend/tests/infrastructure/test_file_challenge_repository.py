@@ -210,6 +210,72 @@ class FileChallengeRepositoryTests(unittest.TestCase):
         ):
             FileChallengeRepository(self.challenges_root, self.validator)
 
+    def test_public_bundle_excludes_the_private_suite(self) -> None:
+        self._write_manifest(
+            "search-engine", "1", private_tests_path="level-1/private-tests"
+        )
+        self._write_content(
+            "search-engine", "1", "level-1/tests/test_public.py", "# public"
+        )
+        private_file = self._write_content(
+            "search-engine", "1", "level-1/private-tests/test_private.py", "# private"
+        )
+        repository = FileChallengeRepository(self.challenges_root, self.validator)
+
+        files = repository.load_public_tests(
+            "search-engine", "1", "single-term-search"
+        )
+
+        self.assertEqual(
+            [(file.path, file.content) for file in files],
+            [("test_public.py", "# public")],
+        )
+        self.assertEqual(
+            repository.get_private_tests_path("search-engine", "1", "single-term-search"),
+            private_file.parent.resolve(),
+        )
+
+    def test_public_tests_can_load_before_a_declared_private_suite_is_provisioned(self) -> None:
+        self._write_manifest(
+            "search-engine", "1", private_tests_path="level-1/private-tests"
+        )
+        self._write_manifest("search-engine", "2")
+        self._write_content(
+            "search-engine", "1", "level-1/tests/test_public.py", "# public"
+        )
+        repository = FileChallengeRepository(self.challenges_root, self.validator)
+
+        self.assertEqual(
+            len(repository.load_public_tests("search-engine", "1", "single-term-search")),
+            1,
+        )
+        self.assertIsNone(
+            repository.get_private_tests_path("search-engine", "2", "single-term-search")
+        )
+        with self.assertRaisesRegex(InvalidChallengePackage, "Private tests directory"):
+            repository.get_private_tests_path("search-engine", "1", "single-term-search")
+
+    def test_rejects_private_suite_alias_inside_public_tests(self) -> None:
+        manifest_path = self._write_manifest(
+            "search-engine", "1", private_tests_path="level-1/private-tests"
+        )
+        private_file = self._write_content(
+            "search-engine", "1", "level-1/tests/secret/test_private.py", "# private"
+        )
+        manifest_path.parent.joinpath("level-1", "private-tests").symlink_to(
+            private_file.parent, target_is_directory=True
+        )
+        with self.assertRaisesRegex(InvalidChallengePackage, "overlaps"):
+            FileChallengeRepository(self.challenges_root, self.validator)
+
+    def test_rejects_private_tests_inside_starter_files(self) -> None:
+        self._write_manifest(
+            "search-engine", "1", private_tests_path="starter/private-tests"
+        )
+
+        with self.assertRaisesRegex(InvalidChallengePackage, "overlaps"):
+            FileChallengeRepository(self.challenges_root, self.validator)
+
     def test_loads_versioned_starter_files_recursively(self) -> None:
         self._write_manifest("search-engine", "2")
         self._write_content(
@@ -294,6 +360,7 @@ class FileChallengeRepositoryTests(unittest.TestCase):
         sections: list[dict[str, str]] | None = None,
         starter_path: str = "starter",
         entrypoint_path: str = "starter/search_engine.py",
+        private_tests_path: str | None = None,
     ) -> Path:
         manifest_path = (
             self.challenges_root
@@ -328,6 +395,8 @@ class FileChallengeRepositoryTests(unittest.TestCase):
                 }
             ],
         }
+        if private_tests_path is not None:
+            manifest["levels"][0]["privateTestsPath"] = private_tests_path
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         return manifest_path
 

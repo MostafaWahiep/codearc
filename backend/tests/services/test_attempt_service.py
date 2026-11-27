@@ -413,6 +413,7 @@ class AttemptServiceTests(unittest.TestCase):
                     sections=(),
                     design_feedback_path="level-1/design-feedback.md",
                     tests_path="level-1/tests",
+                    private_tests_path="level-1/private-tests",
                 ),
             ),
         )
@@ -441,6 +442,7 @@ class AttemptServiceTests(unittest.TestCase):
             sections=(),
             design_feedback_path="level-2/design-feedback.md",
             tests_path="level-2/tests",
+            private_tests_path="level-2/private-tests",
         )
 
 if __name__ == "__main__":

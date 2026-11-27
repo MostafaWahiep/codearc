@@ -7,3 +7,4 @@ __pycache__/
 *.py[cod]
 backend/.venv/
 backend/instance/
+/challenges/**/private-tests/

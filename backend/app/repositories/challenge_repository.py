@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Protocol
 
 from app.domain.challenge import ChallengeManifest
@@ -55,6 +56,14 @@ class ChallengeRepository(Protocol):
         version: str,
         level_id: str,
     ) -> tuple[PublicTestFile, ...]:
+        ...
+
+    def get_private_tests_path(
+        self,
+        challenge_id: str,
+        version: str,
+        level_id: str,
+    ) -> Path | None:
         ...
 
     def load_starter_files(

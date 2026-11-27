@@ -213,6 +213,7 @@ class ChangeImpactServiceTests(unittest.TestCase):
                     sections=(),
                     design_feedback_path="feedback.md",
                     tests_path="tests",
+                    private_tests_path="private-tests",
                 )
                 for level_id in (
                     "single-term-search",

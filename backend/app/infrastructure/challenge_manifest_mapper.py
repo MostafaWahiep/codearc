@@ -28,6 +28,7 @@ def _map_level(
         sections=tuple(_map_section(section) for section in level["sections"]),
         design_feedback_path=level["designFeedbackPath"],
         tests_path=level["testsPath"],
+        private_tests_path=level.get("privateTestsPath"),
     )
 
 

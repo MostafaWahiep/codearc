@@ -33,6 +33,7 @@ class ChallengeManifestMapperTests(unittest.TestCase):
                     ],
                     "designFeedbackPath": "level-1/design-feedback.md",
                     "testsPath": "level-1/tests",
+                    "privateTestsPath": "level-1/private-tests",
                 },
                 {
                     "id": "prefix-search",
@@ -71,6 +72,8 @@ class ChallengeManifestMapperTests(unittest.TestCase):
         )
         self.assertEqual(first_level.design_feedback_path, "level-1/design-feedback.md")
         self.assertEqual(first_level.tests_path, "level-1/tests")
+        self.assertEqual(first_level.private_tests_path, "level-1/private-tests")
+        self.assertIsNone(mapped.levels[1].private_tests_path)
         self.assertEqual(first_level.sections[0].content_path, "level-1/api.md")
         self.assertEqual(first_level.sections[0].display, SectionDisplay.EXPANDED)
 
