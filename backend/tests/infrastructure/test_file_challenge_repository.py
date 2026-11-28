@@ -276,6 +276,27 @@ class FileChallengeRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidChallengePackage, "overlaps"):
             FileChallengeRepository(self.challenges_root, self.validator)
 
+    def test_rejects_private_files_referenced_as_learner_content(self) -> None:
+        private_file = "level-1/private-tests/test_private.py"
+        for version, reference in (("1", "section"), ("2", "feedback")):
+            with self.subTest(reference=reference):
+                manifest_path = self._write_manifest(
+                    f"search-engine-{version}",
+                    version,
+                    private_tests_path="level-1/private-tests",
+                )
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                level = manifest["levels"][0]
+                if reference == "section":
+                    level["sections"][0]["contentPath"] = private_file
+                else:
+                    level["designFeedbackPath"] = private_file
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+                with self.assertRaisesRegex(InvalidChallengePackage, "Learner-visible file"):
+                    FileChallengeRepository(self.challenges_root, self.validator)
+                manifest_path.unlink()
+
     def test_loads_versioned_starter_files_recursively(self) -> None:
         self._write_manifest("search-engine", "2")
         self._write_content(

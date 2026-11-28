@@ -66,6 +66,14 @@ class ChallengeRepository(Protocol):
     ) -> Path | None:
         ...
 
+    def get_public_tests_path(
+        self,
+        challenge_id: str,
+        version: str,
+        level_id: str,
+    ) -> Path:
+        ...
+
     def load_starter_files(
         self,
         challenge_id: str,

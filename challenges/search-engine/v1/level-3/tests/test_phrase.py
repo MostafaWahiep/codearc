@@ -4,7 +4,10 @@ def test_finds_consecutive_terms_in_order(make_subject) -> None:
     engine.add_document("doc-2", "Distributed reliable systems")
     engine.add_document("doc-3", "I study distributed systems")
 
-    assert sorted(engine.search_phrase("distributed systems")) == ["doc-1", "doc-3"]
+    matches = engine.search_phrase("distributed systems")
+    assert isinstance(matches, list)
+    assert all(isinstance(document_id, str) for document_id in matches)
+    assert sorted(matches) == ["doc-1", "doc-3"]
 
 
 def test_does_not_match_terms_in_a_different_order(make_subject) -> None:

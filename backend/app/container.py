@@ -2,6 +2,7 @@ from dependency_injector import containers, providers
 
 from app.extensions import db
 from app.infrastructure.file_challenge_repository import FileChallengeRepository
+from app.infrastructure.grading.supervised_submission_runner import SupervisedSubmissionRunner
 from app.infrastructure.local_submission_snapshot_store import (
     LocalSubmissionSnapshotStore,
 )
@@ -19,6 +20,7 @@ from app.services.analysis.python_ast_analyzer import (
 from app.services.attempt_service import AttemptService
 from app.services.change_impact_service import ChangeImpactService
 from app.services.challenge_service import ChallengeService
+from app.services.submission_grader import SubmissionGrader
 from app.services.submission_service import SubmissionService
 from app.validation.manifest_validator import ManifestValidator
 
@@ -66,6 +68,19 @@ class Container(containers.DeclarativeContainer):
     submission_snapshot_store = providers.Singleton(
         LocalSubmissionSnapshotStore,
         root_path=config.CODEARC_SUBMISSION_STORAGE_ROOT,
+    )
+
+    submission_runner = providers.Factory(
+        SupervisedSubmissionRunner, snapshot_root=config.CODEARC_SUBMISSION_STORAGE_ROOT
+    )
+
+    submission_grader = providers.Factory(
+        SubmissionGrader,
+        submission_repository=submission_repository,
+        attempt_repository=attempt_repository,
+        challenge_repository=challenge_repository,
+        runner=submission_runner,
+        transaction_manager=transaction_manager,
     )
 
     change_impact_analyzer = providers.Singleton(

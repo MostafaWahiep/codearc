@@ -1,11 +1,17 @@
+def _assert_document_ids(matches, expected: list[str]) -> None:
+    assert isinstance(matches, list)
+    assert all(isinstance(document_id, str) for document_id in matches)
+    assert sorted(matches) == expected
+
+
 def test_finds_documents_containing_term(make_subject) -> None:
     engine = make_subject("search_engine", "SearchEngine")
-    engine.add_document("doc-1", "Python is expressive")
+    assert engine.add_document("doc-1", "Python is expressive") is None
     engine.add_document("doc-2", "Python is popular")
     engine.add_document("doc-3", "JavaScript is popular")
 
-    assert sorted(engine.search_term("python")) == ["doc-1", "doc-2"]
-    assert sorted(engine.search_term("popular")) == ["doc-2", "doc-3"]
+    _assert_document_ids(engine.search_term("python"), ["doc-1", "doc-2"])
+    _assert_document_ids(engine.search_term("popular"), ["doc-2", "doc-3"])
 
 
 def test_search_is_case_insensitive(make_subject) -> None:

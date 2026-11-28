@@ -45,6 +45,23 @@ starting the backend, and restart it after changing the release layout. The
 backend checks for overlaps when it loads each release and checks for the
 directory when it loads the suite for grading.
 
+The backend grader fixture can launch Python subjects from stored snapshots
+using a local Docker daemon. Prepare the Python image and run the opt-in
+integration checks with:
+
+```sh
+docker pull python:3.14-slim
+CODEARC_TEST_DOCKER=1 PYTHONPATH=backend backend/.venv/bin/python \
+  -m unittest discover -s backend/tests -p test_docker_subject_launcher.py
+```
+
+Inside a Flask app context, call
+`app.container.submission_grader().grade(submission_id)` with a saved submission
+UUID to run its current and regression suites. The service returns a structured
+result for the caller to use when recording progression. Each grade gets a fresh
+pytest subprocess with a 30-second execution deadline. The supervisor reclaims
+containers labeled for that job and removes its temporary workspace.
+
 Python linting and static type checking are not configured yet. Add the chosen tools to the backend dependencies before adding commands for them here.
 
 ## VS Code extension
