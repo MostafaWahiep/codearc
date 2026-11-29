@@ -14,6 +14,7 @@ export type TestCaseFailureKind =
 	| 'assertion'
 	| 'learner_error'
 	| 'test_error'
+	| 'subject_load'
 	| 'timed_out';
 
 export interface TestFailureComparison {

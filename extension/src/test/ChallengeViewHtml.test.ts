@@ -10,6 +10,7 @@ import {
 	type ChallengeCatalogSnapshot,
 } from '../application/ChallengeCatalog';
 import { ChallengeSection } from '../application/ChallengeSection';
+import type { NormalizedTestCase } from '../application/LocalTestRunner';
 import type { MarkdownRenderer } from '../views/MarkdownRenderer';
 import { renderChallenge } from '../views/challengeViewContent';
 import { createChallengeViewHtml } from '../views/challengeViewHtml';
@@ -155,6 +156,53 @@ suite('Challenge view rendering', () => {
 		assert.match(html, /1234567890ab/);
 	});
 
+	test('leads with the shared load issue and keeps other issues and results visible', async () => {
+		const snapshot = createAttemptSessionSnapshot();
+		snapshot.selectedSection = ChallengeSection.Results;
+		const missingModule: NormalizedTestCase = {
+			name: 'test_invalid_module_name',
+			category: 'regression',
+			levelId: 'single-term-search',
+			status: 'failed',
+			testPath: '.codearc/tests/regression/single-term-search/test_search.py',
+			failureKind: 'subject_load',
+			message: "ModuleNotFoundError: No module named 'search_not_engine'",
+		};
+		const syntaxError: NormalizedTestCase = {
+			name: 'test_prefix',
+			status: 'failed',
+			category: 'current',
+			levelId: 'prefix-search',
+			failureKind: 'subject_load',
+			message: 'SyntaxError: invalid syntax',
+			traceback: 'search_engine.py:76\nSyntaxError: invalid syntax',
+			sourcePath: 'search_engine.py',
+			sourceLine: 76,
+		};
+		const failures = [missingModule, syntaxError, { ...syntaxError, name: 'test_empty' }];
+		const passing = passingTestEvidence();
+		snapshot.latestTestEvidence = {
+			...passing,
+			outcome: 'test_failures',
+			exitCode: 1,
+			failedCount: 3,
+			totalCount: 4,
+			failures,
+			testCases: [...failures, ...passing.testCases],
+		};
+
+		const html = await renderChallenge(markdownRenderer, createCatalogSnapshot(), undefined, snapshot);
+
+		assert.match(html, /3 couldn’t start/);
+		assert.match(html, /2 checks couldn’t start/);
+		assert.match(html, /data-source-line="76"/);
+		assert.match(html, /1 more issue/);
+		assert.match(html, /data-test-name="test_invalid_module_name"/);
+		assert.match(html, /1 passed · 2 couldn’t start/);
+		assert.doesNotMatch(html, /3 failed/);
+		assert.ok(html.indexOf('SyntaxError') < html.indexOf('ModuleNotFoundError'));
+	});
+
 	test('renders learner collection errors separately from failed tests', async () => {
 		const snapshot = createAttemptSessionSnapshot();
 		snapshot.selectedSection = ChallengeSection.Results;
@@ -188,7 +236,7 @@ suite('Challenge view rendering', () => {
 
 		assert.match(html, /Your code could not be loaded/);
 		assert.match(html, /0 tests run/);
-		assert.match(html, /No tests ran\. Pytest stopped while loading your code\./);
+		assert.match(html, /Pytest stopped while loading your code\./);
 		assert.match(html, /<dt>Error<\/dt>/);
 		assert.match(html, /<dt>Location<\/dt>/);
 		assert.match(html, /AssertionError/);

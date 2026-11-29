@@ -4,7 +4,9 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Generator
 from pathlib import Path, PurePosixPath
+from traceback import extract_tb, format_exception_only, format_list
 from typing import Any, TextIO
 
 import pytest
@@ -49,6 +51,16 @@ class CodeArcReporter:
             {"type": "test_started", "testId": nodeid, "test": self._identity(nodeid)}
         )
 
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_makereport(
+        self, item: pytest.Item, call: pytest.CallInfo[Any]
+    ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+        report = yield
+        error = call.excinfo.value if call.excinfo else None
+        if report.failed and isinstance(error, codearc_local_fixtures.SubjectLoadError):
+            report.codearc_subject_load = self._subject_load_failure(error.error)
+        return report
+
     def pytest_runtest_logreport(self, report: Any) -> None:
         self._reports.setdefault(report.nodeid, []).append(report)
 
@@ -65,6 +77,32 @@ class CodeArcReporter:
 
     def pytest_sessionfinish(self, exitstatus: int) -> None:
         self._write({"type": "run_finished", "exitCode": int(exitstatus)})
+
+    def _subject_load_failure(self, error: Exception | SystemExit) -> dict[str, Any]:
+        source = None
+        if isinstance(error, SyntaxError):
+            message = f"{type(error).__name__}: {error.msg}"
+            details = "".join(format_exception_only(type(error), error)).strip()
+            if error.filename and error.lineno:
+                source = self._learner_source(error.filename, error.lineno)
+        else:
+            message = str(error)
+            error_name = type(error).__name__
+            message = f"{error_name}: {message}" if message else error_name
+            learner_frames = []
+            for frame in extract_tb(error.__traceback__):
+                location = self._learner_source(frame.filename, frame.lineno)
+                if location:
+                    source = location
+                    learner_frames.append(frame)
+            details = "".join(format_list(learner_frames)) + message
+
+        return {
+            "failureKind": "subject_load",
+            "message": message,
+            "traceback": self._relative_paths(details),
+            **(source or {}),
+        }
 
     def _test_result(self, nodeid: str, reports: list[Any]) -> dict[str, Any]:
         failed_report = next(
@@ -88,6 +126,11 @@ class CodeArcReporter:
             if not passed:
                 result["failureKind"] = "test_error"
                 result["message"] = "Test did not pass."
+            return result
+
+        subject_load = getattr(failed_report, "codearc_subject_load", None)
+        if subject_load is not None:
+            result.update(subject_load)
             return result
 
         longrepr = getattr(failed_report, "longrepr", None)

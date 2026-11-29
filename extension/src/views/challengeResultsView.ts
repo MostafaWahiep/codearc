@@ -1,4 +1,5 @@
 import type { AttemptSessionSnapshot } from '../application/AttemptSession';
+import { findSubjectLoadIssues, type SubjectLoadIssue } from '../application/SubjectLoadIssue';
 import type {
 	NormalizedTestCase,
 	TestEvidence,
@@ -57,7 +58,12 @@ export function renderBackendResults(snapshot: AttemptSessionSnapshot): string {
 
 	const currentTests = evidence.testCases.filter((testCase) => testCase.category === 'current');
 	const regressionTests = evidence.testCases.filter((testCase) => testCase.category === 'regression');
-	const heading = runOutcomeHeading(evidence.outcome);
+	const issues = findSubjectLoadIssues(evidence.testCases);
+	const blockedCount = issues.reduce((total, issue) => total + issue.count, 0);
+	const heading = blockedCount > 0 && blockedCount === evidence.totalCount
+		&& evidence.outcome === 'test_failures'
+		? 'Checks couldn’t start'
+		: runOutcomeHeading(evidence.outcome);
 	const passed = evidence.outcome === 'passed';
 	const statusClass = passed ? 'passed' : 'failed';
 
@@ -68,10 +74,11 @@ export function renderBackendResults(snapshot: AttemptSessionSnapshot): string {
 			<div class="check-summary-content">
 				<p class="eyebrow">Local test evidence</p>
 				<h2>${heading}</h2>
-				${renderRunMeta(evidence)}
+				${renderRunMeta(evidence, blockedCount)}
 			</div>
 		</div>
 		${evidence.runError ? renderRunError(evidence.outcome, evidence.runError) : ''}
+		${renderSubjectLoadIssues(issues)}
 		${renderCurrentTests(currentTests, snapshot.level.title)}
 		${renderRegressionTests(regressionTests)}
 		<details class="run-details">
@@ -105,11 +112,13 @@ function runOutcomeHeading(outcome: TestRunOutcome): string {
 	}
 }
 
-function renderRunMeta(evidence: TestEvidence): string {
+function renderRunMeta(evidence: TestEvidence, blockedCount: number): string {
+	const failedCount = evidence.failedCount - blockedCount;
 	const counts = evidence.totalCount === 0
 		? '<span>0 tests run</span>'
 		: `<span>${evidence.passedCount} passed</span>
-			${evidence.failedCount > 0 ? `<span>${evidence.failedCount} failed</span>` : ''}`;
+			${failedCount > 0 ? `<span>${failedCount} failed</span>` : ''}
+			${blockedCount > 0 ? `<span>${blockedCount} couldn’t start</span>` : ''}`;
 	return `<div class="run-meta">
 		${counts}
 		<span>${formatDuration(evidence.durationMilliseconds)}</span>
@@ -134,12 +143,49 @@ function renderRunError(outcome: TestRunOutcome, error: TestRunError): string {
 	</section>`;
 }
 
+function renderSubjectLoadIssues(issues: SubjectLoadIssue[]): string {
+	const [first, ...remaining] = issues;
+	if (!first) {
+		return '';
+	}
+	const otherIssues = remaining.length > 0
+		? `<details class="other-load-issues">
+			<summary>${remaining.length} more ${remaining.length === 1 ? 'issue' : 'issues'}</summary>
+			<ul class="test-list">${remaining.map((issue) => `<li>${renderSubjectLoadIssue(issue)}</li>`).join('')}</ul>
+		</details>`
+		: '';
+	return `<section class="run-error subject-load-issues" aria-label="Checks that couldn’t start">
+		<h3>Couldn’t load the test subject</h3>
+		${renderSubjectLoadIssue(first)}
+		${otherIssues}
+	</section>`;
+}
+
+function renderSubjectLoadIssue({ test, count }: SubjectLoadIssue): string {
+	const source = test.sourcePath && test.sourceLine
+		? `<div><dt>Location</dt><dd><code>${escapeHtml(test.sourcePath)}:${test.sourceLine}</code></dd></div>`
+		: '';
+	const action = test.sourcePath && test.sourceLine
+		? renderOpenLearnerSourceAction(test.sourcePath, test.sourceLine)
+		: test.testPath
+			? renderOpenTestCaseAction(test.testPath, test.testFunctionName ?? test.name)
+			: '';
+	const details = test.traceback?.trim();
+	return `<p>${count} ${count === 1 ? 'check' : 'checks'} couldn’t start</p>
+		<dl class="run-error-facts">
+			<div><dt>Error</dt><dd><code>${escapeHtml(test.message ?? 'Python could not load the test subject.')}</code></dd></div>
+			${source}
+		</dl>
+		${action}
+		${details && details !== test.message ? renderTechnicalDetails(details) : ''}`;
+}
+
 function runErrorCopy(outcome: TestRunOutcome): { label: string; description: string } {
 	switch (outcome) {
 		case 'code_error':
 			return {
 				label: 'Learner code error',
-				description: 'No tests ran. Pytest stopped while loading your code.',
+				description: 'Pytest stopped while loading your code.',
 			};
 		case 'timed_out':
 			return {
@@ -183,9 +229,12 @@ function renderCurrentTests(tests: NormalizedTestCase[], levelTitle: string): st
 
 	const failedTests = tests.filter((testCase) => testCase.status === 'failed');
 	const passedTests = tests.filter((testCase) => testCase.status === 'passed');
-	const status = failedTests.length === 0
-		? `All ${tests.length} passed`
-		: `${failedTests.length} of ${tests.length} failed`;
+	const blockedCount = failedTests.filter((testCase) => testCase.failureKind === 'subject_load').length;
+	const status = blockedCount > 0
+		? formatMixedCounts(passedTests.length, failedTests.length - blockedCount, blockedCount)
+		: failedTests.length === 0
+			? `All ${tests.length} passed`
+			: `${failedTests.length} of ${tests.length} failed`;
 
 	return `<section class="test-group">
 		<div class="test-group-heading">
@@ -207,14 +256,18 @@ function renderRegressionTests(tests: NormalizedTestCase[]): string {
 
 	const failedTests = tests.filter((testCase) => testCase.status === 'failed');
 	const passedTests = tests.filter((testCase) => testCase.status === 'passed');
+	const blockedCount = failedTests.filter((testCase) => testCase.failureKind === 'subject_load').length;
 	const allPassed = failedTests.length === 0;
+	const status = blockedCount > 0
+		? formatMixedCounts(passedTests.length, failedTests.length - blockedCount, blockedCount)
+		: allPassed
+			? `All ${tests.length} previous-level tests passed`
+			: `${failedTests.length} previous-level ${failedTests.length === 1 ? 'test failed' : 'tests failed'}`;
 	return `<section class="test-group regression-group">
 		<div class="test-group-heading">
 			<div>
 				<p class="eyebrow">Regression safety net</p>
-				<h3>${allPassed
-					? `All ${tests.length} previous-level tests passed`
-					: `${failedTests.length} previous-level ${failedTests.length === 1 ? 'test failed' : 'tests failed'}`}</h3>
+				<h3>${status}</h3>
 			</div>
 			<span class="group-status group-status-${allPassed ? 'passed' : 'failed'}" aria-hidden="true">${allPassed ? '✓' : '×'}</span>
 		</div>
@@ -226,6 +279,15 @@ function renderRegressionTests(tests: NormalizedTestCase[]): string {
 			allPassed ? 'Show regression tests' : `${passedTests.length} regression tests passed`,
 		)}
 	</section>`;
+}
+
+function formatMixedCounts(passed: number, failed: number, blocked: number): string {
+	const counts = [`${passed} passed`];
+	if (failed > 0) {
+		counts.push(`${failed} failed`);
+	}
+	counts.push(`${blocked} couldn’t start`);
+	return counts.join(' · ');
 }
 
 function renderRegressionLevelSummary(tests: NormalizedTestCase[]): string {
@@ -271,15 +333,19 @@ function renderTestList(tests: NormalizedTestCase[], showLevel: boolean): string
 
 function renderTestCase(testCase: NormalizedTestCase, showLevel: boolean): string {
 	const passed = testCase.status === 'passed';
-	return `<li class="test-case test-case-${passed ? 'passed' : 'failed'}">
+	const blocked = testCase.failureKind === 'subject_load';
+	const appearance = blocked ? 'blocked' : testCase.status;
+	const mark = blocked ? '–' : passed ? '✓' : '×';
+	return `<li class="test-case test-case-${appearance}">
 		<div class="test-case-heading">
-			<span class="test-mark" aria-hidden="true">${passed ? '✓' : '×'}</span>
+			<span class="test-mark" aria-hidden="true">${mark}</span>
 			<div class="test-case-copy">
 				<strong class="test-name" title="${escapeHtml(testCase.name)}">${escapeHtml(formatTestName(testCase.name))}</strong>
+				${blocked ? '<span class="blocked-label">Couldn’t start</span>' : ''}
 				${showLevel ? `<span class="test-level">${escapeHtml(formatLevelName(testCase.levelId))}</span>` : ''}
 			</div>
 		</div>
-		${passed ? '' : renderFailureDetails(testCase)}
+		${passed || blocked ? '' : renderFailureDetails(testCase)}
 	</li>`;
 }
 

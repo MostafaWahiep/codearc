@@ -356,7 +356,7 @@ function processOutput(result: ProcessResult): string {
 }
 
 function isFailureKind(value: string): value is TestCaseFailureKind {
-	return ['assertion', 'learner_error', 'test_error', 'timed_out'].includes(value);
+	return ['assertion', 'learner_error', 'test_error', 'subject_load', 'timed_out'].includes(value);
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {

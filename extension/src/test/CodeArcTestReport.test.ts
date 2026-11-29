@@ -63,6 +63,29 @@ suite('CodeArcTestReport', () => {
 		assert.strictEqual(testError.outcome, 'runner_error');
 	});
 
+	test('preserves subject-loading errors as affected tests and keeps independent results', () => {
+		const blocked = {
+			...testIdentity('test_invalid_module', 'single-term-search', 'regression'),
+			status: 'failed' as const,
+			failureKind: 'subject_load' as const,
+			message: "ModuleNotFoundError: No module named 'search_not_engine'",
+		};
+		const later = passingTest('test_other_module');
+		const evidence = map([
+			runStarted(),
+			testFinished('blocked', blocked),
+			testFinished('later', later),
+			runFinished(1),
+		], 1);
+
+		assert.strictEqual(evidence.outcome, 'test_failures');
+		assert.strictEqual(evidence.passedCount, 1);
+		assert.strictEqual(evidence.failedCount, 1);
+		assert.deepStrictEqual(evidence.failures, [blocked]);
+		assert.deepStrictEqual(evidence.testCases, [blocked, later]);
+		assert.strictEqual(evidence.runError, undefined);
+	});
+
 	test('uses non-test exit statuses as runner errors', () => {
 		const evidence = map([
 			testFinished('prefix', passingTest('test_prefix')),

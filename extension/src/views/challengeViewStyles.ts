@@ -668,6 +668,15 @@ code {
 }
 .test-case-passed .test-mark { color: var(--vscode-testing-iconPassed); }
 .test-case-failed .test-mark { color: var(--vscode-testing-iconFailed); }
+.test-case-blocked .test-mark,
+.blocked-label { color: var(--vscode-editorWarning-foreground); }
+.blocked-label { font-size: 11px; }
+.other-load-issues { margin-top: 12px; }
+.other-load-issues > summary {
+	cursor: pointer;
+	color: var(--vscode-textLink-foreground);
+}
+.other-load-issues li { padding-top: 8px; }
 
 .run-error {
 	margin-top: 16px;
@@ -675,6 +684,7 @@ code {
 	border-left: 3px solid var(--vscode-testing-iconFailed);
 	background: var(--vscode-textBlockQuote-background);
 }
+.run-error.subject-load-issues { border-left-color: var(--vscode-editorWarning-foreground); }
 .run-error > p:not(.eyebrow) { margin: 4px 0 9px; }
 .run-error-facts {
 	display: grid;
