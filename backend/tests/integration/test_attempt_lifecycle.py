@@ -2,8 +2,19 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
+from unittest.mock import Mock
+
+from dependency_injector import providers
 
 from app import create_app
+from app.domain.submission_grade import (
+    CaseOutcome,
+    GradeOutcome,
+    GradedCase,
+    SubmissionGrade,
+    TestVisibility,
+)
+from app.domain.test_bundle import TestCategory
 from app.extensions import db
 from app.infrastructure.database.attempt_models import AttemptModel
 
@@ -33,13 +44,13 @@ class AttemptLifecycleIntegrationTests(unittest.TestCase):
         self.app_context.pop()
         self.temporary_directory.cleanup()
 
-    def test_completes_challenge_discovery_and_submission_setup(self) -> None:
+    def test_discovers_challenge_submits_and_receives_the_next_level(self) -> None:
         challenges_response = self.client.get("/api/v1/challenges")
 
         self.assertEqual(challenges_response.status_code, 200)
         challenges = challenges_response.get_json()
         self.assertGreater(len(challenges), 0)
-        challenge = challenges[0]
+        challenge = next(challenge for challenge in challenges if challenge["id"] == "search-engine")
 
         user_id = str(uuid4())
         start_response = self.client.post(
@@ -105,24 +116,57 @@ class AttemptLifecycleIntegrationTests(unittest.TestCase):
             all(file["category"] == "current" for file in test_bundle["files"])
         )
 
-        submission_response = self.client.post(
-            f"/api/v1/attempts/{started_attempt['id']}/submissions",
-            json={
-                "files": [
-                    {
-                        "path": "search_engine.py",
-                        "content": "class SearchEngine:\n    pass\n",
-                    },
-                ],
-            },
+        grade = SubmissionGrade(
+            outcome=GradeOutcome.PASSED,
+            collected_count=2,
+            cases=(
+                GradedCase(
+                    level_id=visible_level["id"],
+                    category=TestCategory.CURRENT,
+                    visibility=TestVisibility.PUBLIC,
+                    outcome=CaseOutcome.PASSED,
+                    name="test_public",
+                ),
+                GradedCase(
+                    level_id=visible_level["id"],
+                    category=TestCategory.CURRENT,
+                    visibility=TestVisibility.PRIVATE,
+                    outcome=CaseOutcome.PASSED,
+                    name="private_detail",
+                    message="private_fixture",
+                ),
+            ),
         )
+        runner = Mock()
+        runner.run.return_value = grade
+        with self.app.container.submission_runner.override(providers.Object(runner)):
+            submission_response = self.client.post(
+                f"/api/v1/attempts/{started_attempt['id']}/submissions",
+                json={
+                    "levelId": visible_level["id"],
+                    "files": [
+                        {
+                            "path": "search_engine.py",
+                            "content": "class SearchEngine:\n    pass\n",
+                        },
+                    ],
+                },
+            )
 
         self.assertEqual(submission_response.status_code, 201)
-        submission = submission_response.get_json()
+        result = submission_response.get_json()
+        submission = result["submission"]
         self.assertEqual(submission["attemptId"], started_attempt["id"])
         self.assertEqual(submission["levelId"], started_attempt["activeLevelId"])
         self.assertEqual(submission["sequenceNumber"], 1)
-        self.assertEqual(submission["status"], "received")
+        self.assertEqual(submission["status"], "passed")
+        self.assertEqual(result["grade"]["passedCount"], 2)
+        self.assertIsNone(result["grade"]["cases"][1]["name"])
+        self.assertIsNone(result["grade"]["cases"][1]["message"])
+        self.assertEqual(result["completedLevelId"], visible_level["id"])
+        self.assertEqual(result["attempt"]["activeLevelId"], "prefix-search")
+        self.assertEqual(result["level"]["id"], "prefix-search")
+        runner.run.assert_called_once()
         self.assertTrue(
             self.submission_storage_root.joinpath(
                 started_attempt["id"],

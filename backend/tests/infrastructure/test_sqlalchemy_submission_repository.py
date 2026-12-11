@@ -84,6 +84,23 @@ class SQLAlchemySubmissionRepositoryTests(unittest.TestCase):
         with self.assertRaisesRegex(SubmissionNotFound, str(submission.id)):
             self.repository.update(submission)
 
+    def test_updates_execution_state_only_if_expected_status_matches(self) -> None:
+        original = self._submission(attempt_id=self._add_attempt())
+        self.repository.add(original)
+        db.session.commit()
+        started_at = original.created_at + timedelta(seconds=1)
+        running = replace(original, status=SubmissionStatus.RUNNING, started_at=started_at)
+
+        self.assertTrue(
+            self.repository.update_if_status(running, expected_status=SubmissionStatus.RECEIVED)
+        )
+        db.session.commit()
+        competing = replace(running, started_at=started_at + timedelta(seconds=1))
+        self.assertFalse(
+            self.repository.update_if_status(competing, expected_status=SubmissionStatus.RECEIVED)
+        )
+        self.assertEqual(self.repository.get_by_id(original.id), running)
+
     @staticmethod
     def _submission(
         *,

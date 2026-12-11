@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from app.domain.attempt import Attempt
+from app.domain.submission import Submission
 from app.domain.test_bundle import TestCategory
 
 
@@ -63,3 +65,11 @@ class SubmissionGrade:
     @property
     def skipped_count(self) -> int:
         return sum(case.outcome == CaseOutcome.SKIPPED for case in self.cases)
+
+
+@dataclass(frozen=True)
+class SubmissionResult:
+    submission: Submission
+    grade: SubmissionGrade
+    attempt: Attempt
+    completed_level_id: str | None

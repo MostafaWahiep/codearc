@@ -2,9 +2,9 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from app.domain.submission import Submission
+from app.domain.submission import Submission, SubmissionStatus
 from app.infrastructure.database.submission_model import SubmissionModel
 from app.repositories.submission_repository import (
     SubmissionNotFound,
@@ -32,6 +32,24 @@ class SQLAlchemySubmissionRepository(SubmissionRepository):
         model.completed_at = submission.completed_at
         self._db.session.flush()
         return self._map_model_to_domain(model)
+
+    def update_if_status(
+        self, submission: Submission, *, expected_status: SubmissionStatus
+    ) -> bool:
+        updated_id = self._db.session.scalar(
+            update(SubmissionModel)
+            .where(
+                SubmissionModel.id == submission.id,
+                SubmissionModel.status == expected_status,
+            )
+            .values(
+                status=submission.status,
+                started_at=submission.started_at,
+                completed_at=submission.completed_at,
+            )
+            .returning(SubmissionModel.id),
+        )
+        return updated_id is not None
 
     def get_by_id(self, submission_id: UUID) -> Submission | None:
         model = self._db.session.get(SubmissionModel, submission_id)

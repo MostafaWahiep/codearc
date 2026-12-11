@@ -15,10 +15,8 @@ from app.domain.submission import (
     SubmissionStatus,
 )
 from app.domain.test_bundle import PublicTestFile, TestCategory
-from app.domain.test_submission import (
-    TestSubmission,
-    TestSubmissionOutcome,
-    TestSubmissionResult,
+from app.domain.submission_grade import (
+    CaseOutcome, GradeOutcome, GradedCase, SubmissionGrade, SubmissionResult, TestVisibility,
 )
 from app.repositories.attempt_repository import AttemptNotFound
 from app.repositories.challenge_repository import ChallengeNotFound
@@ -494,114 +492,60 @@ class AttemptEndpointTests(unittest.TestCase):
             },
         )
 
-    def test_submits_test_results_to_progression_endpoint(self) -> None:
+    def test_client_reported_test_results_route_is_removed(self) -> None:
+        response = self.client.post(f"/api/v1/attempts/{ATTEMPT_ID}/test-results", json={})
+        self.assertEqual(response.status_code, 404)
+
+    def test_submits_source_and_returns_the_server_grade_and_active_level(self) -> None:
         attempt = make_attempt()
-        self.service.submit_test_results.return_value = TestSubmissionResult(
-            outcome=TestSubmissionOutcome.TESTS_FAILED,
-            attempt=attempt,
-            completed_level_id=None,
-        )
-
-        with self.app.container.attempt_service.override(self.service):
-            response = self.client.post(
-                f"/api/v1/attempts/{ATTEMPT_ID}/test-results",
-                json={
-                    "submissionId": str(SUBMISSION_ID),
-                    "levelId": "single-term-search",
-                    "exitCode": 1,
-                    "timedOut": False,
-                    "passedCount": 4,
-                    "failedCount": 1,
-                },
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["outcome"], "tests_failed")
-        self.service.submit_test_results.assert_called_once_with(
-            ATTEMPT_ID,
-            TestSubmission(
-                level_id="single-term-search",
-                exit_code=1,
-                timed_out=False,
-                passed_count=4,
-                failed_count=1,
-                submission_id=SUBMISSION_ID,
-            ),
-        )
-
-    def test_rejects_invalid_test_result_submission_id(self) -> None:
-        with self.app.container.attempt_service.override(self.service):
-            response = self.client.post(
-                f"/api/v1/attempts/{ATTEMPT_ID}/test-results",
-                json={
-                    "submissionId": "not-a-uuid",
-                    "levelId": "single-term-search",
-                    "exitCode": 1,
-                    "timedOut": False,
-                    "passedCount": 0,
-                    "failedCount": 1,
-                },
-            )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.get_json(),
-            {"message": "submissionId must be a valid UUID"},
-        )
-        self.service.submit_test_results.assert_not_called()
-
-    def test_creates_submission_from_source_files(self) -> None:
         submission = Submission(
             id=SUBMISSION_ID,
             attempt_id=ATTEMPT_ID,
-            level_id="single-term-search",
-            sequence_number=2,
-            status=SubmissionStatus.RECEIVED,
+            level_id=attempt.active_level_id,
+            sequence_number=1,
+            status=SubmissionStatus.FAILED,
             created_at=STARTED_AT,
-            started_at=None,
-            completed_at=None,
+            started_at=STARTED_AT,
+            completed_at=STARTED_AT,
         )
-        self.submission_service.create_submission.return_value = submission
-
-        with self.app.container.submission_service.override(
-            self.submission_service,
+        grade = SubmissionGrade(
+            GradeOutcome.FAILED,
+            cases=(GradedCase(
+                attempt.active_level_id, TestCategory.CURRENT, TestVisibility.PUBLIC,
+                CaseOutcome.FAILED, "test_search", "The test failed.",
+            ),),
+            collected_count=1,
+        )
+        self.submission_service.submit_solution.return_value = SubmissionResult(
+            submission, grade, attempt, None
+        )
+        self.service.build_visible_level.return_value = VisibleLevel(
+            attempt.active_level_id, "Single Term Search", LevelProgressStatus.ACTIVE, (), None,
+        )
+        with (
+            self.app.container.submission_service.override(self.submission_service),
+            self.app.container.attempt_service.override(self.service),
         ):
             response = self.client.post(
                 f"/api/v1/attempts/{ATTEMPT_ID}/submissions",
                 json={
-                    "files": [
-                        {
-                            "path": "search_engine.py",
-                            "content": "class SearchEngine:\n    pass\n",
-                        },
-                    ],
+                    "levelId": attempt.active_level_id,
+                    "files": [{"path": "search_engine.py", "content": "pass"}],
                 },
             )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(
-            response.get_json(),
-            {
-                "id": str(SUBMISSION_ID),
-                "attemptId": str(ATTEMPT_ID),
-                "levelId": "single-term-search",
-                "sequenceNumber": 2,
-                "status": "received",
-                "createdAt": "2026-10-13T12:30:00+00:00",
-                "startedAt": None,
-                "completedAt": None,
-            },
-        )
-        self.submission_service.create_submission.assert_called_once_with(
-            ATTEMPT_ID,
-            SourceSnapshot(
-                files=(
-                    SourceFile(
-                        path="search_engine.py",
-                        content="class SearchEngine:\n    pass\n",
-                    ),
-                ),
-            ),
+        body = response.get_json()
+        self.assertEqual(body["submission"]["id"], str(SUBMISSION_ID))
+        self.assertEqual(body["submission"]["status"], "failed")
+        self.assertEqual(body["grade"]["outcome"], "failed")
+        self.assertEqual(body["grade"]["failedCount"], 1)
+        self.assertEqual(body["grade"]["cases"][0]["name"], "test_search")
+        self.assertEqual(body["attempt"]["activeLevelId"], attempt.active_level_id)
+        self.assertEqual(body["level"]["id"], attempt.active_level_id)
+        self.assertIsNone(body["completedLevelId"])
+        self.submission_service.submit_solution.assert_called_once_with(
+            ATTEMPT_ID, attempt.active_level_id, SourceSnapshot((SourceFile("search_engine.py", "pass"),))
         )
 
     def test_rejects_invalid_submission_source_body(self) -> None:
@@ -625,10 +569,10 @@ class AttemptEndpointTests(unittest.TestCase):
                     )
                     self.assertEqual(response.status_code, 400)
 
-        self.submission_service.create_submission.assert_not_called()
+        self.submission_service.submit_solution.assert_not_called()
 
     def test_rejects_unsafe_submission_source_path(self) -> None:
-        self.submission_service.create_submission.side_effect = InvalidSnapshot(
+        self.submission_service.submit_solution.side_effect = InvalidSnapshot(
             "Unsafe snapshot file path '../outside.py'",
         )
 
@@ -638,6 +582,7 @@ class AttemptEndpointTests(unittest.TestCase):
             response = self.client.post(
                 f"/api/v1/attempts/{ATTEMPT_ID}/submissions",
                 json={
+                    "levelId": "single-term-search",
                     "files": [
                         {"path": "../outside.py", "content": "pass\n"},
                     ],
@@ -651,7 +596,7 @@ class AttemptEndpointTests(unittest.TestCase):
         )
 
     def test_returns_not_found_when_submission_attempt_is_unknown(self) -> None:
-        self.submission_service.create_submission.side_effect = AttemptNotFound(
+        self.submission_service.submit_solution.side_effect = AttemptNotFound(
             ATTEMPT_ID,
         )
 
@@ -661,6 +606,7 @@ class AttemptEndpointTests(unittest.TestCase):
             response = self.client.post(
                 f"/api/v1/attempts/{ATTEMPT_ID}/submissions",
                 json={
+                    "levelId": "single-term-search",
                     "files": [
                         {"path": "search_engine.py", "content": "pass\n"},
                     ],

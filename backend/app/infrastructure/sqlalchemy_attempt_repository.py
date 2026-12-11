@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.domain.attempt import Attempt, LevelProgress
 from app.infrastructure.database.attempt_models import (
@@ -46,10 +46,19 @@ class SQLAlchemyAttemptRepository(AttemptRepository):
         return self._map_model_to_domain(model) if model is not None else None
 
     def get_by_id_for_update(self, attempt_id: UUID) -> Attempt | None:
+        if self._db.session.get_bind().dialect.name == "sqlite":
+            # SQLite ignores FOR UPDATE. Acquire its write lock before reading progress.
+            self._db.session.execute(
+                update(AttemptModel)
+                .where(AttemptModel.id == attempt_id)
+                .values(updated_at=AttemptModel.updated_at)
+                .execution_options(synchronize_session=False),
+            )
         model = self._db.session.scalar(
             select(AttemptModel)
             .where(AttemptModel.id == attempt_id)
-            .with_for_update(),
+            .with_for_update()
+            .execution_options(populate_existing=True),
         )
         return self._map_model_to_domain(model) if model is not None else None
 

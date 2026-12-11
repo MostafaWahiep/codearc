@@ -46,13 +46,15 @@ class SQLAlchemyAttemptRepositoryTests(unittest.TestCase):
     def test_get_by_id_returns_none_for_unknown_attempt(self) -> None:
         self.assertIsNone(self.repository.get_by_id(uuid4()))
 
-    def test_get_by_id_for_update_returns_attempt(self) -> None:
+    def test_get_by_id_for_update_starts_a_sqlite_write_transaction(self) -> None:
         attempt = self._attempt()
         self.repository.add(attempt)
+        db.session.commit()
 
         result = self.repository.get_by_id_for_update(attempt.id)
 
         self.assertEqual(result, attempt)
+        self.assertTrue(db.session.connection().connection.driver_connection.in_transaction)
 
     def test_finds_matching_attempts_newest_first(self) -> None:
         user_id = uuid4()

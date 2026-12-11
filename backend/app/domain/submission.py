@@ -9,6 +9,7 @@ class SubmissionStatus(str, Enum):
     RUNNING = "running"
     PASSED = "passed"
     FAILED = "failed"
+    TIMED_OUT = "timed_out"
     ERROR = "error"
 
 

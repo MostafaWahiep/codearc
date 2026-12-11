@@ -5,26 +5,25 @@ from flask import Blueprint, jsonify, request
 
 from app.api.v1.exceptions import InvalidRequest
 from app.container import Container
-from app.domain.attempt import Attempt
+from app.domain.attempt import Attempt, InvalidAttemptState
 from app.domain.change_impact import ChangeImpact
 from app.domain.challenge_level import VisibleLevel
 from app.domain.submission import SourceFile, SourceSnapshot, Submission
+from app.domain.submission_grade import SubmissionGrade, TestVisibility
 from app.domain.test_bundle import PublicTestFile
-from app.domain.test_submission import TestSubmission, TestSubmissionResult
 from app.repositories.attempt_repository import AttemptNotFound
 from app.repositories.challenge_repository import ChallengeNotFound
 from app.repositories.submission_snapshot_store import InvalidSnapshot
-from app.services.attempt_service import (
-    InvalidAttemptState,
-    AttemptLevelNotVisible,
-    AttemptLevelNotActive,
-    AttemptService,
-)
+from app.services.attempt_service import AttemptLevelNotVisible, AttemptService
 from app.services.change_impact_service import (
     ChangeImpactService,
     LevelChangeImpactUnavailable,
 )
-from app.services.submission_service import SubmissionService
+from app.services.submission_service import (
+    AttemptLevelNotActive,
+    InvalidSubmissionState,
+    SubmissionService,
+)
 
 
 attempt_bp = Blueprint("attempt", __name__, url_prefix="/attempts")
@@ -104,11 +103,29 @@ def _serialize_test_bundle(files: tuple[PublicTestFile, ...]) -> dict:
     }
 
 
-def _serialize_test_submission_result(result: TestSubmissionResult) -> dict:
+def _serialize_submission_grade(grade: SubmissionGrade) -> dict:
     return {
-        "outcome": result.outcome,
-        "attempt": _serialize_attempt(result.attempt),
-        "completedLevelId": result.completed_level_id,
+        "outcome": grade.outcome.value,
+        "collectedCount": grade.collected_count,
+        "passedCount": grade.passed_count,
+        "failedCount": grade.failed_count,
+        "skippedCount": grade.skipped_count,
+        "durationMs": grade.duration_ms,
+        "timedOut": grade.timed_out,
+        "message": grade.message,
+        "cases": [
+            {
+                "levelId": case.level_id,
+                "category": case.category.value,
+                "visibility": case.visibility.value,
+                "outcome": case.outcome.value,
+                "name": case.name if case.visibility == TestVisibility.PUBLIC else None,
+                "message": (
+                    case.message if case.visibility == TestVisibility.PUBLIC else None
+                ),
+            }
+            for case in grade.cases
+        ],
     }
 
 
@@ -157,47 +174,6 @@ def _serialize_change_impact(level_id: str, impact: ChangeImpact) -> dict:
             for file in impact.changed_files
         ],
     }
-
-
-def _parse_test_submission(body: object) -> TestSubmission:
-    if not isinstance(body, dict):
-        raise InvalidRequest("Request body must be a JSON object")
-
-    level_id = body.get("levelId")
-    exit_code = body.get("exitCode")
-    timed_out = body.get("timedOut")
-    submission_id = body.get("submissionId")
-    passed_count = body.get("passedCount")
-    failed_count = body.get("failedCount")
-
-    if not isinstance(level_id, str) or not level_id.strip():
-        raise InvalidRequest("levelId must be a non-empty string")
-
-    if type(exit_code) is not int:
-        raise InvalidRequest("exitCode must be an integer")
-
-    if type(timed_out) is not bool:
-        raise InvalidRequest("timedOut must be a boolean")
-
-    try:
-        parsed_submission_id = UUID(submission_id)
-    except (TypeError, ValueError):
-        raise InvalidRequest("submissionId must be a valid UUID")
-
-    if type(passed_count) is not int or passed_count < 0:
-        raise InvalidRequest("passedCount must be a non-negative integer")
-
-    if type(failed_count) is not int or failed_count < 0:
-        raise InvalidRequest("failedCount must be a non-negative integer")
-
-    return TestSubmission(
-        level_id=level_id,
-        exit_code=exit_code,
-        timed_out=timed_out,
-        passed_count=passed_count,
-        failed_count=failed_count,
-        submission_id=parsed_submission_id,
-    )
 
 
 def _parse_source_snapshot(body: object) -> SourceSnapshot:
@@ -387,54 +363,32 @@ def get_visible_tests_in_attempt(
         }), 404
 
 
-@attempt_bp.post("/<uuid:attempt_id>/test-results")
-@inject
-def submit_test_results(
-    attempt_id: UUID,
-    attempt_service: AttemptService = Provide[Container.attempt_service],
-):
-    try:
-        body = request.get_json(silent=True)
-        submission = _parse_test_submission(body)
-
-        result = attempt_service.submit_test_results(
-            attempt_id,
-            submission,
-        )
-
-        return jsonify(_serialize_test_submission_result(result)), 200
-
-    except InvalidRequest as error:
-        return jsonify({
-            "message": str(error),
-        }), 400
-
-    except AttemptNotFound as error:
-        return jsonify({
-            "message": str(error),
-        }), 404
-
-    except (AttemptLevelNotActive, InvalidAttemptState) as error:
-        return jsonify({
-            "message": str(error),
-        }), 409
-
-
 @attempt_bp.post("/<uuid:attempt_id>/submissions")
 @inject
 def create_submission(
     attempt_id: UUID,
     submission_service: SubmissionService = Provide[Container.submission_service],
+    attempt_service: AttemptService = Provide[Container.attempt_service],
 ):
     try:
-        snapshot = _parse_source_snapshot(request.get_json(silent=True))
-        submission = submission_service.create_submission(attempt_id, snapshot)
-        return jsonify(_serialize_submission(submission)), 201
+        body = request.get_json(silent=True)
+        snapshot = _parse_source_snapshot(body)
+        level_id = body.get("levelId")
+        if not isinstance(level_id, str) or not level_id.strip():
+            raise InvalidRequest("levelId must be a non-empty string")
+
+        result = submission_service.submit_solution(attempt_id, level_id, snapshot)
+        level = attempt_service.build_visible_level(result.attempt, result.attempt.active_level_id)
+        return jsonify({
+            "submission": _serialize_submission(result.submission),
+            "grade": _serialize_submission_grade(result.grade),
+            "attempt": _serialize_attempt(result.attempt),
+            "level": _serialize_visible_level(level),
+            "completedLevelId": result.completed_level_id,
+        }), 201
     except (InvalidRequest, InvalidSnapshot) as error:
-        return jsonify({
-            "message": str(error),
-        }), 400
+        return jsonify({"message": str(error)}), 400
     except AttemptNotFound as error:
-        return jsonify({
-            "message": str(error),
-        }), 404
+        return jsonify({"message": str(error)}), 404
+    except (AttemptLevelNotActive, InvalidAttemptState, InvalidSubmissionState) as error:
+        return jsonify({"message": str(error)}), 409

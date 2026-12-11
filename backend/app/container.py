@@ -96,7 +96,6 @@ class Container(containers.DeclarativeContainer):
         AttemptService,
         attempt_repository=attempt_repository,
         challenge_repository=challenge_repository,
-        submission_repository=submission_repository,
         transaction_manager=transaction_manager,
         clock=clock,
         id_factory=id_factory,
@@ -105,11 +104,13 @@ class Container(containers.DeclarativeContainer):
     submission_service = providers.Factory(
         SubmissionService,
         attempt_repository=attempt_repository,
+        challenge_repository=challenge_repository,
         submission_repository=submission_repository,
         snapshot_store=submission_snapshot_store,
         transaction_manager=transaction_manager,
         clock=clock,
         id_factory=id_factory,
+        grader=submission_grader.provided.grade,
     )
 
     change_impact_service = providers.Factory(

@@ -1,7 +1,7 @@
 from typing import Protocol
 from uuid import UUID
 
-from app.domain.submission import Submission
+from app.domain.submission import Submission, SubmissionStatus
 
 
 class SubmissionNotFound(LookupError):
@@ -15,6 +15,11 @@ class SubmissionRepository(Protocol):
         ...
 
     def update(self, submission: Submission) -> Submission:
+        ...
+
+    def update_if_status(
+        self, submission: Submission, *, expected_status: SubmissionStatus
+    ) -> bool:
         ...
 
     def get_by_id(self, submission_id: UUID) -> Submission | None:
